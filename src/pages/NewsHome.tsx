@@ -39,11 +39,16 @@ interface RssFeedResponse {
   items?: RssFeedItem[];
 }
 
-const RSS_FEED_URL = '/api/news/rss';
+const RSS_FEED_URLS = [
+  'https://api.rss2json.com/v1/api.json?rss_url=https%3A%2F%2Faitnews.com%2Ffeed%2F',
+  'https://api.rss2json.com/v1/api.json?rss_url=https%3A%2F%2Ffeeds.bbci.co.uk%2Farabic%2Frss.xml',
+  'https://api.rss2json.com/v1/api.json?rss_url=https%3A%2F%2Fwww.aljazeera.net%2Frss%2Fall',
+];
 
 const FALLBACK_NEWS_ITEM = {
-  title: 'توسع الاستثمارات العربية في البنية التحتية للذكاء الاصطناعي والحوسبة السحابية',
-  text: 'تشهد المنطقة العربية تسارعاً ملحوظاً في مشاريع مراكز البيانات الحديثة وتطوير نماذج الذكاء الاصطناعي التوليدي المخصصة للغة العربية، مدفوعة بشراكات استراتيجية بين شركات التقنية العالمية والمؤسسات البحثية الإقليمية لتعزيز كفاءة الخدمات الرقمية والأمن السيبراني.',
+  title:
+    'تحولات متسارعة في البنية التحتية للذكاء الاصطناعي والحوسبة السحابية في العالم العربي',
+  text: 'تشهد المنطقة العربية موجة استثمارات استراتيجية غير مسبوقة في قطاع مراكز البيانات فائقة القدرة وتطوير البنية التحتية للحوسبة السحابية، بالتوازي مع إطلاق مبادرات وطنية متقدمة لتدريب نماذج لغوية كبيرة متخصصة في اللغة العربية. وتؤكد تقارير قطاع التقنية أن الشراكات الجديدة بين شركات أشباه الموصلات العالمية والمؤسسات البحثية الإقليمية تسهم في تسريع تبني حلول الذكاء الاصطناعي التوليدي في قطاعات الطاقة والرعاية الصحية والخدمات المالية، مع تركيز متزايد على حوكمة البيانات والأمن السيبراني وبناء الكفاءات الهندسية المحلية القادرة على قيادة اقتصاد المعرفة خلال السنوات المقبلة.',
   image_url: null as string | null,
 };
 
@@ -150,10 +155,18 @@ export function NewsHome() {
       let originalText = FALLBACK_NEWS_ITEM.text;
       let imageUrl: string | null = FALLBACK_NEWS_ITEM.image_url;
 
-      try {
-        const rssResponse = await fetch(RSS_FEED_URL);
-        if (rssResponse.ok) {
+      for (const feedUrl of RSS_FEED_URLS) {
+        try {
+          const rssResponse = await fetch(feedUrl);
+          if (!rssResponse.ok) {
+            continue;
+          }
+
           const rssData = (await rssResponse.json()) as RssFeedResponse;
+          if (rssData.status && rssData.status !== 'ok') {
+            continue;
+          }
+
           const firstItem = rssData.items?.[0];
           const candidateTitle = firstItem?.title
             ? stripHtmlTags(firstItem.title)
@@ -169,14 +182,11 @@ export function NewsHome() {
               firstItem?.thumbnail?.trim() ||
               firstItem?.enclosure?.link?.trim() ||
               null;
+            break;
           }
-        } else {
-          console.warn(
-            `RSS feed returned HTTP ${rssResponse.status}; using fallback article text.`
-          );
+        } catch (rssError) {
+          console.warn('RSS feed fetch attempt failed:', feedUrl, rssError);
         }
-      } catch (rssError) {
-        console.warn('RSS fetch failed; using fallback article text:', rssError);
       }
 
       const aiData = await processNewsWithAI(originalText, originalTitle);

@@ -6,18 +6,6 @@ export interface ProcessedNewsResult {
   keywords: string[];
 }
 
-function cleanAndParseJsonResponse(rawBody: string): Record<string, unknown> {
-  const cleaned = rawBody
-    .replace(/```json/gi, '')
-    .replace(/```/g, '')
-    .trim();
-
-  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-  const candidate = jsonMatch ? jsonMatch[0] : cleaned;
-
-  return JSON.parse(candidate) as Record<string, unknown>;
-}
-
 export async function processNewsWithAI(
   originalText: string,
   originalTitle: string
@@ -38,56 +26,63 @@ export async function processNewsWithAI(
       }),
     });
 
-    const rawText = await response.text();
-    let parsed: Record<string, unknown>;
+    const responseText = await response.text();
+    const cleanedText = responseText
+      .replace(/```json/gi, '')
+      .replace(/```/g, '')
+      .trim();
 
-    try {
-      parsed = cleanAndParseJsonResponse(rawText);
-    } catch (parseError) {
-      console.error('Failed to parse AI service JSON response:', rawText, parseError);
-      throw new Error('فشل استخراج بيانات JSON صالحة من استجابة الذكاء الاصطناعي.');
+    const jsonMatch = cleanedText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      throw new Error('لم يتم العثور على JSON في رد الذكاء الاصطناعي');
     }
+
+    const parsedData = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
 
     if (!response.ok) {
       const serverError =
-        typeof parsed.error === 'string' && parsed.error.trim()
-          ? parsed.error.trim()
+        typeof parsedData.error === 'string' && parsedData.error.trim()
+          ? parsedData.error.trim()
           : 'تعذرت معالجة الخبر عبر خدمة الذكاء الاصطناعي.';
       throw new Error(serverError);
     }
 
     const title_ar =
-      typeof parsed.title_ar === 'string'
-        ? parsed.title_ar.trim()
-        : typeof parsed.title === 'string'
-          ? parsed.title.trim()
+      typeof parsedData.title_ar === 'string'
+        ? parsedData.title_ar.trim()
+        : typeof parsedData.title === 'string'
+          ? parsedData.title.trim()
           : '';
 
     const summary_ar =
-      typeof parsed.summary_ar === 'string'
-        ? parsed.summary_ar.trim()
-        : typeof parsed.summary === 'string'
-          ? parsed.summary.trim()
+      typeof parsedData.summary_ar === 'string'
+        ? parsedData.summary_ar.trim()
+        : typeof parsedData.summary === 'string'
+          ? parsedData.summary.trim()
           : '';
 
     const content_ar =
-      typeof parsed.content_ar === 'string'
-        ? parsed.content_ar.trim()
-        : typeof parsed.content === 'string'
-          ? parsed.content.trim()
+      typeof parsedData.content_ar === 'string'
+        ? parsedData.content_ar.trim()
+        : typeof parsedData.content === 'string'
+          ? parsedData.content.trim()
           : '';
 
     const category =
-      typeof parsed.category === 'string' && parsed.category.trim()
-        ? parsed.category.trim()
+      typeof parsedData.category === 'string' && parsedData.category.trim()
+        ? parsedData.category.trim()
         : 'الذكاء الاصطناعي';
 
-    const keywords = Array.isArray(parsed.keywords)
-      ? parsed.keywords.filter((k): k is string => typeof k === 'string' && Boolean(k.trim()))
+    const keywords = Array.isArray(parsedData.keywords)
+      ? parsedData.keywords.filter(
+          (k): k is string => typeof k === 'string' && Boolean(k.trim())
+        )
       : [];
 
     if (!title_ar || !content_ar) {
-      throw new Error('فشل الذكاء الاصطناعي في توليد بيانات صالحة (العنوان أو المحتوى فارغ).');
+      throw new Error(
+        'فشل الذكاء الاصطناعي في توليد بيانات صالحة (العنوان أو المحتوى فارغ).'
+      );
     }
 
     return {
@@ -102,6 +97,6 @@ export async function processNewsWithAI(
     if (error instanceof Error) {
       throw error;
     }
-    throw new Error('حدث خطأ غير متوقع أثناء معالجة الخبر بالذكاء الاصطناعي.');
+    throw new Error('فشل استخراج بيانات JSON صالحة من استجابة الذكاء الاصطناعي.');
   }
 }

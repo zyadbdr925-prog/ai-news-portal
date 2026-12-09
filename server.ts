@@ -12,7 +12,7 @@ const PORT = Number(process.env.PORT) || 3000;
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in environment secrets.');
+    throw new Error('GEMINI_API_KEY is not configured in Settings > Secrets.');
   }
 
   return new GoogleGenAI({
@@ -25,113 +25,9 @@ function getGeminiClient(): GoogleGenAI {
   });
 }
 
-const RSS_FEED_SOURCES = [
-  'https://aitnews.com/feed/',
-  'https://feeds.bbci.co.uk/arabic/rss.xml',
-  'https://www.skynewsarabia.com/rss',
-];
-
-function decodeXmlEntities(value: string): string {
-  return value
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ')
-    .trim();
-}
-
-function extractTagValue(itemXml: string, tagName: string): string {
-  const escaped = tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = itemXml.match(
-    new RegExp(`<${escaped}(?:\\s+[^>]*)?>([\\s\\S]*?)<\\/${escaped}>`, 'i')
-  );
-  return match ? decodeXmlEntities(match[1]) : '';
-}
-
-function extractImageFromItem(itemXml: string, rawHtml: string): string | null {
-  const mediaThumb =
-    itemXml.match(/<media:thumbnail[^>]+url=["']([^"']+)["']/i)?.[1] ??
-    itemXml.match(/<media:content[^>]+url=["']([^"']+)["']/i)?.[1] ??
-    itemXml.match(/<enclosure[^>]+url=["']([^"']+)["']/i)?.[1] ??
-    rawHtml.match(/<img[^>]+src=["']([^"']+)["']/i)?.[1];
-
-  return mediaThumb ? decodeXmlEntities(mediaThumb) : null;
-}
-
-function parseRssItems(xml: string) {
-  const itemMatches = xml.match(/<item[\s\S]*?<\/item>/gi) ?? [];
-  return itemMatches.slice(0, 10).map((itemXml) => {
-    const title = extractTagValue(itemXml, 'title');
-    const description = extractTagValue(itemXml, 'description');
-    const contentEncoded = extractTagValue(itemXml, 'content:encoded');
-    const link = extractTagValue(itemXml, 'link');
-    const pubDate = extractTagValue(itemXml, 'pubDate');
-    const thumbnail = extractImageFromItem(
-      itemXml,
-      `${contentEncoded} ${description}`
-    );
-
-    return {
-      title,
-      description,
-      content: contentEncoded || description,
-      link,
-      pubDate,
-      thumbnail,
-    };
-  });
-}
-
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
-
-  app.get('/api/news/rss', async (_req, res) => {
-    const errors: string[] = [];
-
-    for (const feedUrl of RSS_FEED_SOURCES) {
-      try {
-        const response = await fetch(feedUrl, {
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (compatible; MarsadNewsBot/1.0)',
-            Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
-          },
-          signal: AbortSignal.timeout(8000),
-        });
-
-        if (!response.ok) {
-          errors.push(`${feedUrl} -> HTTP ${response.status}`);
-          continue;
-        }
-
-        const xml = await response.text();
-        const items = parseRssItems(xml).filter((item) => Boolean(item.title));
-
-        if (items.length === 0) {
-          errors.push(`${feedUrl} -> 0 items parsed`);
-          continue;
-        }
-
-        res.json({
-          status: 'ok',
-          source: feedUrl,
-          items,
-        });
-        return;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        errors.push(`${feedUrl} -> ${msg}`);
-      }
-    }
-
-    res.status(502).json({
-      status: 'error',
-      error: `تعذر جلب الأخبار من مصادر RSS المتاحة: ${errors.join(' | ')}`,
-    });
-  });
 
   app.post('/api/news/process', async (req, res) => {
     try {
@@ -147,7 +43,7 @@ async function startServer() {
         !originalTitle.trim()
       ) {
         res.status(400).json({
-          error: 'Both originalText and originalTitle are required non-empty strings.',
+          error: 'يرجى تزويد كل من العنوان الأصلي والنص الأصلي لإعادة الصياغة.',
         });
         return;
       }
@@ -215,64 +111,69 @@ ${originalText.trim()}
         },
       });
 
-      const rawText = response.text?.trim() ?? '';
-      if (!rawText) {
+      const responseText = response.text?.trim() ?? '';
+      if (!responseText) {
         res.status(502).json({ error: 'لم يتم استلام أي رد من نموذج Gemini.' });
         return;
       }
 
-      const cleanedText = rawText
-        .replace(/^```(?:json)?\s*/i, '')
-        .replace(/\s*```$/i, '')
+      const cleanedText = responseText
+        .replace(/```json/gi, '')
+        .replace(/```/g, '')
         .trim();
 
       const jsonMatch = cleanedText.match(/\{[\s\S]*\}/);
-      const jsonToParse = jsonMatch ? jsonMatch[0] : cleanedText;
-
-      let parsed: {
-        title_ar?: unknown;
-        summary_ar?: unknown;
-        content_ar?: unknown;
-        category?: unknown;
-        keywords?: unknown;
-      };
-
-      try {
-        parsed = JSON.parse(jsonToParse) as typeof parsed;
-      } catch (parseErr) {
-        console.error('JSON parse failure from Gemini output:', rawText, parseErr);
-        res.status(502).json({ error: 'فشل استخراج JSON صالح من رد الذكاء الاصطناعي.' });
+      if (!jsonMatch) {
+        res.status(502).json({
+          error: 'لم يتم العثور على JSON في رد الذكاء الاصطناعي',
+        });
         return;
       }
 
-      const titleAr = typeof parsed.title_ar === 'string' ? parsed.title_ar.trim() : '';
-      const summaryAr = typeof parsed.summary_ar === 'string' ? parsed.summary_ar.trim() : '';
-      const contentAr = typeof parsed.content_ar === 'string' ? parsed.content_ar.trim() : '';
+      const parsedData = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+
+      const title_ar =
+        typeof parsedData.title_ar === 'string'
+          ? parsedData.title_ar.trim()
+          : '';
+      const summary_ar =
+        typeof parsedData.summary_ar === 'string'
+          ? parsedData.summary_ar.trim()
+          : '';
+      const content_ar =
+        typeof parsedData.content_ar === 'string'
+          ? parsedData.content_ar.trim()
+          : '';
       const category =
-        typeof parsed.category === 'string' && parsed.category.trim()
-          ? parsed.category.trim()
+        typeof parsedData.category === 'string' && parsedData.category.trim()
+          ? parsedData.category.trim()
           : 'الذكاء الاصطناعي';
-      const keywords = Array.isArray(parsed.keywords)
-        ? parsed.keywords.filter((k): k is string => typeof k === 'string' && Boolean(k.trim()))
+      const keywords = Array.isArray(parsedData.keywords)
+        ? parsedData.keywords.filter(
+            (k): k is string => typeof k === 'string' && Boolean(k.trim())
+          )
         : [];
 
-      if (!titleAr || !contentAr) {
+      if (!title_ar || !content_ar) {
         res.status(502).json({
-          error: 'فشل الذكاء الاصطناعي في توليد بيانات صالحة (العنوان أو المحتوى فارغ).',
+          error:
+            'فشل الذكاء الاصطناعي في توليد بيانات صالحة (العنوان أو المحتوى فارغ).',
         });
         return;
       }
 
       res.json({
-        title_ar: titleAr,
-        summary_ar: summaryAr || contentAr.slice(0, 180),
-        content_ar: contentAr,
+        title_ar,
+        summary_ar: summary_ar || content_ar.slice(0, 180),
+        content_ar,
         category,
         keywords,
       });
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : 'فشلت معالجة الخبر عبر خدمة الذكاء الاصطناعي.';
+        error instanceof Error
+          ? error.message
+          : 'فشلت معالجة الخبر عبر خدمة الذكاء الاصطناعي.';
       console.error('Error in /api/news/process:', error);
       res.status(500).json({ error: message });
     }
