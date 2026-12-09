@@ -38,10 +38,12 @@ export async function processNewsWithAI(
     );
   }
 
-  const systemInstructionText =
-    'أنت محرر صحفي محترف في منصة "مرصد الذكاء الإخباري". أعد صياغة الأخبار بأسلوب صحفي عربي رصين ومهني وموضوعي مع الالتزام التام بإرجاع كائن JSON نقي 100% بدون أي نصوص إضافية أو علامات Markdown.';
+  const promptText = `أنت محرر صحفي محترف في منصة "مرصد الذكاء الإخباري".
+أعد صياغة الخبر التالي بأسلوب صحفي عربي رصين ومهني وموضوعي، مع الحفاظ التام على دقة المعلومات والوقائع.
 
-  const promptText = `أعد صياغة الخبر التالي بأسلوب صحفي عربي رصين وموضوعي، مع الحفاظ التام على دقة المعلومات والوقائع.
+تعليمات صارمة للتنسيق:
+- أرجع كائن JSON نقي 100% فقط بدون أي نص خارجي أو علامات Markdown مثل \`\`\`json أو \`\`\`.
+- يجب أن تكون جميع الحقول ممتلئة وغير فارغة باللغة العربية.
 
 العنوان الأصلي:
 ${originalTitle.trim()}
@@ -49,7 +51,7 @@ ${originalTitle.trim()}
 النص الأصلي:
 ${originalText.trim()}
 
-أرجع كائن JSON نقي فقط يحتوي على المفاتيح التالية باللغة العربية:
+أرجع كائن JSON نقي فقط بهذا الشكل:
 {
   "title_ar": "عنوان صحفي عربي جذاب ودقيق ومختصر",
   "summary_ar": "ملخص تحريري مركز من جملتين إلى ثلاث جمل",
@@ -59,17 +61,11 @@ ${originalText.trim()}
 }`;
 
   const requestBody = {
-    systemInstruction: {
-      parts: [{ text: systemInstructionText }],
-    },
     contents: [
       {
         parts: [{ text: promptText }],
       },
     ],
-    generationConfig: {
-      responseMimeType: 'application/json',
-    },
   };
 
   try {
@@ -87,7 +83,13 @@ ${originalText.trim()}
         body: JSON.stringify(requestBody),
       });
 
-      const payload = (await response.json()) as GeminiRestResponse;
+      const rawResponse = await response.text();
+      let payload: GeminiRestResponse = {};
+      try {
+        payload = JSON.parse(rawResponse) as GeminiRestResponse;
+      } catch {
+        payload = { error: { message: rawResponse || `HTTP ${response.status}` } };
+      }
 
       if (response.ok) {
         data = payload;
