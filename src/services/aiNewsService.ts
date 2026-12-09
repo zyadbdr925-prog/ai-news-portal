@@ -21,8 +21,6 @@ interface GeminiRestResponse {
   };
 }
 
-const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-4-hydrogen'] as const;
-
 export async function processNewsWithAI(
   originalText: string,
   originalTitle: string
@@ -60,54 +58,35 @@ ${originalText.trim()}
   "keywords": ["كلمة مفتاحية 1", "كلمة مفتاحية 2", "كلمة مفتاحية 3", "كلمة مفتاحية 4"]
 }`;
 
-  const requestBody = {
-    contents: [
-      {
-        parts: [{ text: promptText }],
-      },
-    ],
-  };
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   try {
-    let data: GeminiRestResponse | null = null;
-    let lastErrorMessage = 'تعذر الاتصال بخدمة Gemini API.';
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [{ text: promptText }],
+          },
+        ],
+      }),
+    });
 
-    for (const model of GEMINI_MODELS) {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(requestBody),
-      });
-
-      const rawResponse = await response.text();
-      let payload: GeminiRestResponse = {};
-      try {
-        payload = JSON.parse(rawResponse) as GeminiRestResponse;
-      } catch {
-        payload = { error: { message: rawResponse || `HTTP ${response.status}` } };
-      }
-
-      if (response.ok) {
-        data = payload;
-        break;
-      }
-
-      lastErrorMessage =
-        payload.error?.message || `فشل طلب Gemini (رمز الحالة: ${response.status}).`;
-
-      if (response.status === 404) {
-        continue;
-      }
-
-      throw new Error(lastErrorMessage);
+    const rawResponse = await response.text();
+    let data: GeminiRestResponse = {};
+    try {
+      data = JSON.parse(rawResponse) as GeminiRestResponse;
+    } catch {
+      data = { error: { message: rawResponse || `HTTP ${response.status}` } };
     }
 
-    if (!data) {
-      throw new Error(lastErrorMessage);
+    if (!response.ok) {
+      throw new Error(
+        data.error?.message || `فشل طلب Gemini (رمز الحالة: ${response.status}).`
+      );
     }
 
     const responseText =
