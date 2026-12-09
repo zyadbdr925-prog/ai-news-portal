@@ -21,6 +21,8 @@ interface GeminiRestResponse {
   };
 }
 
+const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-2.5-flash-lite'] as const;
+
 export async function processNewsWithAI(
   originalText: string,
   originalTitle: string
@@ -58,35 +60,55 @@ ${originalText.trim()}
   "keywords": ["كلمة مفتاحية 1", "كلمة مفتاحية 2", "كلمة مفتاحية 3", "كلمة مفتاحية 4"]
 }`;
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-
   try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [{ text: promptText }],
-          },
-        ],
-      }),
-    });
+    let data: GeminiRestResponse | null = null;
+    let lastErrorMessage = 'تعذر الاتصال بخدمة Gemini API.';
 
-    const rawResponse = await response.text();
-    let data: GeminiRestResponse = {};
-    try {
-      data = JSON.parse(rawResponse) as GeminiRestResponse;
-    } catch {
-      data = { error: { message: rawResponse || `HTTP ${response.status}` } };
+    for (let i = 0; i < GEMINI_MODELS.length; i++) {
+      const model = GEMINI_MODELS[i];
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [{ text: promptText }],
+            },
+          ],
+        }),
+      });
+
+      const rawResponse = await response.text();
+      let payload: GeminiRestResponse = {};
+      try {
+        payload = JSON.parse(rawResponse) as GeminiRestResponse;
+      } catch {
+        payload = { error: { message: rawResponse || `HTTP ${response.status}` } };
+      }
+
+      if (response.ok) {
+        data = payload;
+        break;
+      }
+
+      lastErrorMessage =
+        payload.error?.message || `فشل طلب Gemini (رمز الحالة: ${response.status}).`;
+
+      // Retry with fallback model if another model remains in GEMINI_MODELS
+      if (i < GEMINI_MODELS.length - 1) {
+        continue;
+      }
+
+      throw new Error(lastErrorMessage);
     }
 
-    if (!response.ok) {
-      throw new Error(
-        data.error?.message || `فشل طلب Gemini (رمز الحالة: ${response.status}).`
-      );
+    if (!data) {
+      throw new Error(lastErrorMessage);
     }
 
     const responseText =
